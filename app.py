@@ -70,7 +70,8 @@ with st.sidebar:
                 from scripts.market_sync import main as run_market_sync
                 run_market_sync()
                 st.cache_resource.clear()
-                st.success("✅ Harga pasar berhasil diperbarui!")
+                st.cache_data.clear()
+                st.toast("✅ Harga pasar & analisis berhasil diperbarui!", icon="🎉")
                 st.rerun()
             except Exception as e:
                 st.error(f"Gagal update harga: {e}")
@@ -148,30 +149,20 @@ st.markdown(
             margin-bottom: 1rem;
         }}
         .last-update-bar {{
-            font-size: 0.8rem;
+            font-size: 0.82rem;
             color: {t["muted"]};
             margin-bottom: 0.8rem;
         }}
-        /* Optimasi Layar HP */
         @media (max-width: 768px) {{
             .block-container {{
                 padding-top: 1rem;
                 padding-left: 0.75rem;
                 padding-right: 0.75rem;
             }}
-            .kpi-value {{
-                font-size: 1.15rem;
-            }}
-            .kpi-card {{
-                padding: 0.75rem;
-                border-radius: 12px;
-            }}
-            h1, h2 {{
-                font-size: 1.35rem !important;
-            }}
-            h3 {{
-                font-size: 1.1rem !important;
-            }}
+            .kpi-value {{ font-size: 1.15rem; }}
+            .kpi-card {{ padding: 0.75rem; border-radius: 12px; }}
+            h1, h2 {{ font-size: 1.35rem !important; }}
+            h3 {{ font-size: 1.1rem !important; }}
         }}
     </style>
     """,
@@ -179,11 +170,26 @@ st.markdown(
 )
 
 
+def fmt_num(val) -> str:
+    try:
+        v = float(val)
+        return f"{v:,.0f}".replace(",", ".")
+    except Exception:
+        return str(val)
+
+
 def fmt_rp(val: float) -> str:
     if privacy_mode:
         return "Rp ••••••"
     sign = "-" if val < 0 else ""
     return f"{sign}Rp {abs(val):,.0f}".replace(",", ".")
+
+
+def fmt_pct(val) -> str:
+    try:
+        return f"{float(val):+.2f}%"
+    except Exception:
+        return str(val)
 
 
 def fmt_pl_badge(pl_rp: float, pl_pct: float = None) -> str:
@@ -221,7 +227,17 @@ def style_pl_table(df: pd.DataFrame) -> "pd.io.formats.style.Styler":
             return "color: #F59E0B; font-weight: 600;"
         return ""
 
-    styler = df.style
+    fmt_map = {}
+    for col in ["Avg_Price", "Harga_Terkini", "Total_Modal", "Nilai_Pasar", "Floating_PL_Rp"]:
+        if col in df.columns:
+            fmt_map[col] = fmt_num
+    for col in ["Floating_PL_Pct", "Perubahan_Hari_Pct", "MoM_Pct", "YoY_Pct", "Bobot_Pct"]:
+        if col in df.columns:
+            fmt_map[col] = lambda x: f"{float(x):.2f}%" if pd.notna(x) else ""
+    if "Qty" in df.columns:
+        fmt_map["Qty"] = lambda x: f"{float(x):,.0f}".replace(",", ".") if float(x).is_integer() else f"{float(x):.4f}".rstrip("0").rstrip(".")
+
+    styler = df.style.format(fmt_map)
     for col in ["Floating_PL_Rp", "Floating_PL_Pct", "Perubahan_Hari_Pct", "MoM_Pct", "YoY_Pct"]:
         if col in df.columns:
             styler = styler.map(color_pl, subset=[col])
@@ -245,8 +261,7 @@ def fetch_price_history(ticker_symbol: str, period: str = "3mo") -> pd.DataFrame
         hist = tk.history(period=period)
         if hist.empty:
             return pd.DataFrame()
-        hist = hist.reset_index()
-        return hist
+        return hist.reset_index()
     except Exception:
         return pd.DataFrame()
 
@@ -269,35 +284,30 @@ def load_data():
             "sh": None,
             "tx_saham": pd.DataFrame([
                 {"Tanggal": "2026-10-01", "Kode": "BBCA", "Tipe": "BELI", "Lot": 10, "Harga": 9500, "Fee": 15000, "Catatan": "Dividen", "Strategi": "Long-Term"},
-                {"Tanggal": "2026-11-10", "Kode": "TLKM", "Tipe": "BELI", "Lot": 20, "Harga": 3100, "Fee": 9500, "Catatan": "Support", "Strategi": "Swing"},
             ]),
-            "tx_kripto": pd.DataFrame([
-                {"Tanggal": "2026-09-15", "Koin": "BTC", "Tipe": "BELI", "Unit": 0.015, "Harga_IDR": 1450000000, "Fee_IDR": 25000, "Exchange": "Ajaib Kripto", "Catatan": "DCA"},
-            ]),
-            "arus_kas": pd.DataFrame([
-                {"Tanggal": "2026-12-01", "Kategori": "Gaji", "Tipe": "MASUK", "Nominal": 12000000, "Kantong": "Bank", "Keterangan": "Gaji Bulanan"},
-                {"Tanggal": "2026-12-05", "Kategori": "Operasional", "Tipe": "KELUAR", "Nominal": 5500000, "Kantong": "Bank", "Keterangan": "Kebutuhan Rumah"},
-            ]),
+            "tx_kripto": pd.DataFrame(),
+            "arus_kas": pd.DataFrame(),
             "pasar": pd.DataFrame([
-                {"Kode": "BBCA", "Aset": "Saham", "Harga_Terkini": 9950, "Perubahan_Hari_Pct": 1.2, "MoM_Pct": 3.4, "YoY_Pct": 11.5, "Status_Akumulasi": "Big Accumulation", "Sentimen_AI": "Asing cenderung akumulasi menjelang pembagian dividen.", "Last_Updated": "2027-01-01 13:50"},
-                {"Kode": "TLKM", "Aset": "Saham", "Harga_Terkini": 3020, "Perubahan_Hari_Pct": -0.5, "MoM_Pct": -2.1, "YoY_Pct": -8.0, "Status_Akumulasi": "Distribution", "Sentimen_AI": "Tekanan jual masih ada di area support.", "Last_Updated": "2027-01-01 13:50"},
-                {"Kode": "BTC", "Aset": "Kripto", "Harga_Terkini": 1580000000, "Perubahan_Hari_Pct": 2.1, "MoM_Pct": 7.8, "YoY_Pct": 42.3, "Status_Akumulasi": "Big Accumulation", "Sentimen_AI": "Arus masuk institusi global mendukung momentum naik.", "Last_Updated": "2027-01-01 13:50"},
+                {"Kode": "BBCA", "Aset": "Saham", "Harga_Terkini": 9950, "Perubahan_Hari_Pct": 1.2, "MoM_Pct": 3.4, "YoY_Pct": 11.5, "Status_Akumulasi": "Big Accumulation", "Sentimen_AI": "Data demo aktif.", "Last_Updated": "2027-01-01 07:03"},
             ]),
-            "prediksi": pd.DataFrame([
-                {"Tgl_Analisis": "2026-11-01", "Kode_Aset": "BBCA", "Tipe_Aset": "Saham", "Harga_Awal": 9600, "Arah_Prediksi": "NAIK", "Target_Naik_TP": 10200, "Target_Turun_SL": 9300, "Batas_Evaluasi": "2026-12-01", "Harga_Aktual": 9950, "Status_Arah": "BENAR (Hit)", "Selisih_Error_Pct": -2.45},
-            ]),
+            "prediksi": pd.DataFrame(),
             "connected": False,
         }
 
 
-def get_last_updated_text(pasar_df: pd.DataFrame) -> str:
+def get_last_updated_wib(pasar_df: pd.DataFrame) -> str:
     if pasar_df.empty or "Last_Updated" not in pasar_df.columns:
         return "Belum pernah disinkronkan"
     vals = pasar_df["Last_Updated"].dropna().astype(str).str.strip()
     vals = vals[vals != ""]
     if vals.empty:
         return "Belum pernah disinkronkan"
-    return vals.max()
+    latest_str = vals.max()
+    try:
+        dt = datetime.strptime(latest_str, "%Y-%m-%d %H:%M") + timedelta(hours=7)
+        return dt.strftime("%d %b %Y, %H:%M WIB")
+    except Exception:
+        return latest_str
 
 
 def compute_holdings(tx_df: pd.DataFrame, market_df: pd.DataFrame, is_stock: bool = True) -> pd.DataFrame:
@@ -309,9 +319,7 @@ def compute_holdings(tx_df: pd.DataFrame, market_df: pd.DataFrame, is_stock: boo
     price_col = "Harga" if is_stock else "Harga_IDR"
     mult = 100 if is_stock else 1
 
-    price_map = {}
-    akum_map = {}
-    sentimen_map = {}
+    price_map, akum_map, sentimen_map = {}, {}, {}
     if not market_df.empty:
         for _, r in market_df.iterrows():
             k = str(r.get("Kode", "")).strip().upper()
@@ -371,10 +379,24 @@ def kpi_card(label: str, value: str, sub_html: str = ""):
     )
 
 
+def show_floating_alerts(hold_df: pd.DataFrame):
+    if hold_df.empty or st.session_state.get("toast_shown"):
+        return
+    big_acc = hold_df[hold_df["Status_Akumulasi"].str.contains("Big Accumulation", case=False, na=False)]["Kode"].tolist()
+    big_loss = hold_df[hold_df["Floating_PL_Pct"] <= -5.0]["Kode"].tolist()
+    if big_acc:
+        st.toast(f"📈 Akumulasi terdeteksi pada: {', '.join(big_acc)}", icon="🟢")
+    if big_loss:
+        st.toast(f"⚠️ Perlu diperhatikan (Floating <= -5%): {', '.join(big_loss)}", icon="🔻")
+    st.session_state["toast_shown"] = True
+
+
 data = load_data()
-last_updated = get_last_updated_text(data["pasar"])
+last_updated = get_last_updated_wib(data["pasar"])
 hold_saham = compute_holdings(data["tx_saham"], data["pasar"], is_stock=True)
 hold_kripto = compute_holdings(data["tx_kripto"], data["pasar"], is_stock=False)
+
+show_floating_alerts(hold_saham)
 
 nilai_saham = hold_saham["Nilai_Pasar"].sum() if not hold_saham.empty else 0
 modal_saham = hold_saham["Total_Modal"].sum() if not hold_saham.empty else 0
@@ -390,10 +412,7 @@ total_pl_pct = (total_pl / total_modal * 100) if total_modal else 0
 # ========================
 if menu == "🌐 Gabungan (Net Worth)":
     st.header("🌐 Ringkasan Portofolio Gabungan")
-    st.markdown(
-        f'<div class="last-update-bar">🕒 Terakhir update data pasar: <b>{last_updated}</b> &nbsp;•&nbsp; Gunakan tombol <b>🔄 Update Harga</b> di menu kiri untuk tarik harga terbaru.</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(f'<div class="last-update-bar">🕒 Terakhir update: <b>{last_updated}</b></div>', unsafe_allow_html=True)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -429,18 +448,14 @@ if menu == "🌐 Gabungan (Net Worth)":
         st.subheader("Pergerakan Pasar (MoM vs YoY)")
         if not data["pasar"].empty:
             cols_show = [c for c in ["Kode", "Aset", "Harga_Terkini", "MoM_Pct", "YoY_Pct", "Status_Akumulasi"] if c in data["pasar"].columns]
-            st.dataframe(
-                style_pl_table(data["pasar"][cols_show]),
-                use_container_width=True,
-                hide_index=True,
-            )
+            st.dataframe(style_pl_table(data["pasar"][cols_show]), use_container_width=True, hide_index=True)
 
 # ========================
 # MENU 2: SAHAM (AJAIB)
 # ========================
 elif menu == "📈 Saham (Ajaib)":
     st.header("📈 Portofolio & Analisis Saham (BEI)")
-    st.markdown(f'<div class="last-update-bar">🕒 Terakhir update data pasar: <b>{last_updated}</b></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="last-update-bar">🕒 Terakhir update: <b>{last_updated}</b></div>', unsafe_allow_html=True)
 
     if not hold_saham.empty:
         pl_saham = hold_saham["Floating_PL_Rp"].sum()
@@ -453,25 +468,42 @@ elif menu == "📈 Saham (Ajaib)":
         with c3:
             kpi_card("Floating P/L Saham", fmt_rp(pl_saham), fmt_pl_badge(pl_saham, pct_saham))
 
-        # Tabel Saham Berwarna
         display_cols = ["Kode", "Qty", "Avg_Price", "Harga_Terkini", "Total_Modal", "Nilai_Pasar", "Floating_PL_Rp", "Floating_PL_Pct", "Status_Akumulasi", "Bobot_Pct"]
-        st.dataframe(
-            style_pl_table(hold_saham[display_cols]),
-            use_container_width=True,
-            hide_index=True,
-        )
+        st.dataframe(style_pl_table(hold_saham[display_cols]), use_container_width=True, hide_index=True)
 
-        # Grafik Perbandingan Modal vs Nilai Pasar
+        # 1. Grafik Perbandingan Modal vs Nilai Pasar yang Lebih Informatif
         st.subheader("📊 Perbandingan Modal vs Nilai Pasar")
-        bar_df = hold_saham[["Kode", "Total_Modal", "Nilai_Pasar"]].melt(id_vars="Kode", var_name="Jenis", value_name="Rupiah")
-        fig_bar = px.bar(
-            bar_df, x="Kode", y="Rupiah", color="Jenis", barmode="group",
-            color_discrete_map={"Total_Modal": "#64748B", "Nilai_Pasar": "#10B981"},
+        fig_bar = go.Figure()
+        fig_bar.add_trace(go.Bar(
+            x=hold_saham["Kode"],
+            y=hold_saham["Total_Modal"],
+            name="Modal",
+            marker_color="#64748B",
+            text=[f"Rp {v/1e6:.2f} jt" if v >= 1e6 else f"Rp {v/1e3:.0f} rb" for v in hold_saham["Total_Modal"]],
+            textposition="outside",
+            hovertemplate="<b>%{x} (Modal)</b><br>Rp %{y:,.0f}<extra></extra>",
+        ))
+        bar_colors = ["#10B981" if p >= 0 else "#EF4444" for p in hold_saham["Floating_PL_Rp"]]
+        fig_bar.add_trace(go.Bar(
+            x=hold_saham["Kode"],
+            y=hold_saham["Nilai_Pasar"],
+            name="Nilai Pasar",
+            marker_color=bar_colors,
+            text=[f"{p:+.1f}%" for p in hold_saham["Floating_PL_Pct"]],
+            textposition="outside",
+            hovertemplate="<b>%{x} (Nilai Pasar)</b><br>Rp %{y:,.0f}<extra></extra>",
+        ))
+        fig_bar.update_layout(
+            barmode="group",
+            margin=dict(t=25, b=10, l=10, r=10),
+            height=300,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            yaxis_tickformat=",.0f",
+            yaxis_title="",
         )
-        fig_bar.update_layout(margin=dict(t=10, b=10, l=10, r=10), height=280, legend_title="")
         st.plotly_chart(fig_bar, use_container_width=True)
 
-        # Grafik Pergerakan Harga & Sentimen AI per Saham
+        # 2. Grafik Pergerakan Harga Seperti IHSG (Tidak Mulai dari 0) + Garis Avg Price
         st.subheader("📉 Grafik Harga & Analisis AI per Saham")
         col_sel1, col_sel2 = st.columns([2, 1])
         with col_sel1:
@@ -479,37 +511,66 @@ elif menu == "📈 Saham (Ajaib)":
         with col_sel2:
             selected_period = st.selectbox("Rentang Waktu", ["1mo", "3mo", "6mo", "1y"], index=1)
 
+        row_info = hold_saham[hold_saham["Kode"] == selected_code].iloc[0]
+        avg_price_val = float(row_info["Avg_Price"])
+
         hist = fetch_price_history(f"{selected_code}.JK", selected_period)
         if not hist.empty:
+            y_min = min(hist["Close"].min(), avg_price_val)
+            y_max = max(hist["Close"].max(), avg_price_val)
+            pad_y = (y_max - y_min) * 0.12 if y_max > y_min else y_min * 0.05
+
             line_color = "#10B981" if hist["Close"].iloc[-1] >= hist["Close"].iloc[0] else "#EF4444"
             fig_line = go.Figure()
             fig_line.add_trace(go.Scatter(
                 x=hist["Date"], y=hist["Close"], mode="lines",
                 line=dict(color=line_color, width=2.5),
                 fill="tozeroy",
-                fillcolor="rgba(16, 185, 129, 0.1)" if line_color == "#10B981" else "rgba(239, 68, 68, 0.1)",
-                name=selected_code,
+                fillcolor="rgba(16, 185, 129, 0.10)" if line_color == "#10B981" else "rgba(239, 68, 68, 0.10)",
+                name="Harga Pasar",
+                hovertemplate="%{x|%d %b %Y}<br>Harga: <b>Rp %{y:,.0f}</b><extra></extra>",
             ))
+            # Garis Avg Price Anda (BEP)
+            fig_line.add_hline(
+                y=avg_price_val,
+                line_dash="dash",
+                line_color="#F59E0B",
+                annotation_text=f"Avg Anda: Rp {fmt_num(avg_price_val)}",
+                annotation_position="top left",
+            )
             fig_line.update_layout(
-                margin=dict(t=10, b=10, l=10, r=10),
-                height=300,
+                margin=dict(t=15, b=10, l=10, r=10),
+                height=320,
                 xaxis_title="",
                 yaxis_title="Harga (Rp)",
+                yaxis=dict(range=[y_min - pad_y, y_max + pad_y], tickformat=",.0f"),
                 hovermode="x unified",
             )
             st.plotly_chart(fig_line, use_container_width=True)
         else:
             st.info(f"Data grafik untuk **{selected_code}.JK** belum tersedia di Yahoo Finance.")
 
-        row_info = hold_saham[hold_saham["Kode"] == selected_code].iloc[0]
+        # Ringkasan Sinyal Cepat
+        pl_pct_val = float(row_info["Floating_PL_Pct"])
+        status_ak = str(row_info["Status_Akumulasi"])
+        if "Big Accumulation" in status_ak:
+            sinyal_cepat = "🟢 Akumulasi kuat — potensi tren menguat"
+        elif "Distribution" in status_ak:
+            sinyal_cepat = "🔴 Tekanan jual tinggi — waspadai area support"
+        elif pl_pct_val <= -5:
+            sinyal_cepat = "🟡 Evaluasi risiko (Floating turun > 5%)"
+        else:
+            sinyal_cepat = "⚪ Netral / Hold — pantau pergerakan harga"
+
         sentimen_text = row_info.get("Sentimen_AI", "")
         if not sentimen_text or sentimen_text == "nan":
             sentimen_text = "Belum ada ringkasan AI terbaru. Klik tombol **🔄 Update Harga Pasar Sekarang** di sidebar untuk menarik berita & sentimen AI terbaru."
+
         st.markdown(
             f'<div class="ai-box">'
-            f'<b>🤖 Ringkasan Pasar & Sentimen AI — {selected_code}</b><br>'
+            f'<b>🤖 Analisis & Sentimen AI — {selected_code}</b><br>'
             f'<span style="font-size:0.9rem;">{sentimen_text}</span><br>'
-            f'<small style="color:{t["muted"]};">Status Akumulasi: <b>{row_info["Status_Akumulasi"]}</b></small>'
+            f'<div style="margin-top:6px; font-size:0.85rem;"><b>Sinyal Cepat:</b> {sinyal_cepat} &nbsp;|&nbsp; Status: <b>{status_ak}</b></div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -524,7 +585,7 @@ elif menu == "📈 Saham (Ajaib)":
 # ========================
 elif menu == "🪙 Kripto":
     st.header("🪙 Portofolio Kripto")
-    st.markdown(f'<div class="last-update-bar">🕒 Terakhir update data pasar: <b>{last_updated}</b></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="last-update-bar">🕒 Terakhir update: <b>{last_updated}</b></div>', unsafe_allow_html=True)
 
     if not hold_kripto.empty:
         pl_kripto = hold_kripto["Floating_PL_Rp"].sum()
@@ -569,7 +630,7 @@ elif menu == "📸 Upload Foto Ajaib":
             if data["sh"]:
                 rows = edited.fillna("").astype(str).values.tolist()
                 append_rows(data["sh"], "1_Tx_Saham", rows)
-                st.success("Data berhasil disimpan ke Google Sheets!")
+                st.toast("✅ Transaksi saham tersimpan ke Google Sheets!", icon="💾")
                 del st.session_state["draft_saham"]
             else:
                 st.warning("Mode Demo: hubungkan SPREADSHEET_ID & kredensial terlebih dahulu.")
@@ -580,7 +641,7 @@ elif menu == "📸 Upload Foto Ajaib":
             if data["sh"]:
                 rows = edited_bs.fillna("").astype(str).values.tolist()
                 append_rows(data["sh"], "8_Broker_Summary", rows)
-                st.success("Broker Summary berhasil disimpan!")
+                st.toast("✅ Broker Summary tersimpan ke Google Sheets!", icon="💾")
                 del st.session_state["draft_bs"]
             else:
                 st.warning("Mode Demo: hubungkan SPREADSHEET_ID & kredensial terlebih dahulu.")
@@ -615,7 +676,7 @@ elif menu == "💸 Arus Kas Bulanan":
             if st.form_submit_button("Simpan"):
                 if data["sh"]:
                     append_rows(data["sh"], "3_Arus_Kas", [[str(tgl), kat, tipe, nom, kantong, ket]])
-                    st.success("Catatan arus kas tersimpan!")
+                    st.toast("✅ Catatan arus kas tersimpan!", icon="💸")
                 else:
                     st.warning("Mode Demo: hubungkan Google Sheets untuk menyimpan.")
 
@@ -643,7 +704,7 @@ elif menu == "🎯 Prediksi & Evaluasi":
 
     with st.expander("➕ Catat Target Prediksi Baru"):
         with st.form("form_pred"):
-            kode_p = st.text_input("Kode Aset", "BBCA").upper()
+            kode_p = st.text_input("Kode Aset", "BBRI").upper()
             tipe_p = st.selectbox("Tipe Aset", ["Saham", "Kripto"])
             h_awal = st.number_input("Harga Saat Ini", min_value=0.0)
             arah_p = st.selectbox("Arah Prediksi", ["NAIK", "TURUN", "SIDEWAYS"])
@@ -657,6 +718,6 @@ elif menu == "🎯 Prediksi & Evaluasi":
                         "9_Log_Prediksi",
                         [[str(datetime.now().date()), kode_p, tipe_p, h_awal, arah_p, tp, sl, str(batas), "", "PENDING", "", ""]],
                     )
-                    st.success("Prediksi dikunci di tab 9_Log_Prediksi!")
+                    st.toast("✅ Prediksi dikunci di tab 9_Log_Prediksi!", icon="🎯")
                 else:
                     st.warning("Mode Demo: hubungkan Google Sheets untuk menyimpan.")
